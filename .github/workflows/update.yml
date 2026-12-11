@@ -114,7 +114,13 @@ jobs:
           git -c user.name="github-actions[bot]" \
               -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
               commit -qm "state $(date -u +%Y-%m-%dT%H:%MZ)"
-          git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" data
+          # GitHub sometimes answers a push with a one-off 403 or 5xx: try a few times before failing.
+          for i in 1 2 3; do
+            git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" data && exit 0
+            echo "Push failed (try $i), retrying in $((i * 15))s"
+            sleep $((i * 15))
+          done
+          exit 1
 
       - name: Assemble site
         run: |
@@ -128,7 +134,9 @@ jobs:
           sed -i "s#from \"./lib.js\"#from \"./lib.js?v=$V\"#; s#from \"./map.js\"#from \"./map.js?v=$V\"#" build/app.js
           grep -q "style.css?v=$V" build/index.html && grep -q "lib.js?v=$V" build/app.js
 
+      # Only a check that Pages is set up; a timeout here should not stop the deploy.
       - uses: actions/configure-pages@v5
+        continue-on-error: true
       - uses: actions/upload-pages-artifact@v3
         with:
           path: build
