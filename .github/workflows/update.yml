@@ -38,12 +38,26 @@ jobs:
       - name: Restore state from the data branch
         run: |
           mkdir -p state
-          set +e
-          git ls-remote --exit-code --heads origin data > /dev/null
-          code=$?
-          set -e
+          # GitHub sometimes answers with a one-off 502 or hangs: give each try 60s, and try 3 times.
+          # Exit code 2 means "no data branch", which is an answer, so it is not retried.
+          for i in 1 2 3; do
+            set +e
+            timeout 60 git ls-remote --exit-code --heads origin data > /dev/null
+            code=$?
+            set -e
+            if [ "$code" -eq 0 ] || [ "$code" -eq 2 ]; then break; fi
+            if [ "$i" -lt 3 ]; then
+              echo "Could not reach the data branch (try $i, exit $code), retrying in $((i * 15))s"
+              sleep $((i * 15))
+            fi
+          done
           if [ "$code" -eq 0 ]; then
-            git fetch -q --depth=1 origin data
+            for i in 1 2 3; do
+              if timeout 120 git fetch -q --depth=1 origin data; then break; fi
+              if [ "$i" -eq 3 ]; then echo "Could not fetch the data branch; refusing to start from empty state."; exit 1; fi
+              echo "Fetch failed (try $i), retrying in $((i * 15))s"
+              sleep $((i * 15))
+            done
             git --work-tree=state checkout FETCH_HEAD -- .
             git reset -q
           elif [ "$code" -eq 2 ]; then
@@ -117,8 +131,10 @@ jobs:
           # GitHub sometimes answers a push with a one-off 403 or 5xx: try a few times before failing.
           for i in 1 2 3; do
             git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" data && exit 0
-            echo "Push failed (try $i), retrying in $((i * 15))s"
-            sleep $((i * 15))
+            if [ "$i" -lt 3 ]; then
+              echo "Push failed (try $i), retrying in $((i * 15))s"
+              sleep $((i * 15))
+            fi
           done
           exit 1
 
